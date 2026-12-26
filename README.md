@@ -3,6 +3,8 @@
 `kubectl describe pod` tells you everything. This tells you the one thing
 you actually asked: **why is this pod not running?**
 
+![kubectl-why demo](docs/image.gif)
+
 ```console
 $ kubectl why pod checkout-7d9f4b6c5-x2abc -n prod
 prod/checkout-7d9f4b6c5-x2abc (Running)
