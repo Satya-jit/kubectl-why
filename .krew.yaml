@@ -1,0 +1,46 @@
+# Krew manifest — not yet submitted to the krew index.
+# Fill in the release URLs and sha256 sums when the first release is cut
+# (krew-release-bot can automate this), then open a PR against
+# kubernetes-sigs/krew-index.
+apiVersion: krew.googlecontainertools.github.com/v1alpha2
+kind: Plugin
+metadata:
+  name: why
+spec:
+  version: v0.1.0
+  homepage: https://github.com/Satya-jit/kubectl-why
+  shortDescription: Explain why a pod is not running, in plain English
+  description: |
+    kubectl-why reads a pod and its events and explains, in plain English,
+    why it is not running or not healthy: ImagePullBackOff, CrashLoopBackOff,
+    OOMKilled, Pending/unschedulable, probe failures, missing ConfigMaps,
+    stuck init containers, evictions — with evidence and next steps.
+  platforms:
+    - selector:
+        matchLabels:
+          os: linux
+          arch: amd64
+      uri: https://github.com/Satya-jit/kubectl-why/releases/download/v0.1.0/kubectl-why_linux_amd64.tar.gz
+      sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+      bin: kubectl-why
+    - selector:
+        matchLabels:
+          os: linux
+          arch: arm64
+      uri: https://github.com/Satya-jit/kubectl-why/releases/download/v0.1.0/kubectl-why_linux_arm64.tar.gz
+      sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+      bin: kubectl-why
+    - selector:
+        matchLabels:
+          os: darwin
+          arch: arm64
+      uri: https://github.com/Satya-jit/kubectl-why/releases/download/v0.1.0/kubectl-why_darwin_arm64.tar.gz
+      sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+      bin: kubectl-why
+    - selector:
+        matchLabels:
+          os: darwin
+          arch: amd64
+      uri: https://github.com/Satya-jit/kubectl-why/releases/download/v0.1.0/kubectl-why_darwin_amd64.tar.gz
+      sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+      bin: kubectl-why
