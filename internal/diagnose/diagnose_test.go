@@ -264,6 +264,202 @@ func TestDiagnose(t *testing.T) {
 			wantSummary: "looks healthy",
 			wantHealthy: true,
 		},
+		{
+			name: "healthy after old oom",
+			build: func() Input {
+				p := pod(corev1.PodRunning)
+				p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(now.Add(-time.Hour))}}
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{{
+					Name: "app", Ready: true, RestartCount: 1,
+					State:                corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+					LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137}},
+				}}
+				return Input{Pod: p, Now: now}
+			},
+			wantTitle:   "Healthy",
+			wantSummary: "ready for 1h",
+			wantHealthy: true,
+		},
+		{
+			name: "healthy after crashloop recovered",
+			build: func() Input {
+				p := pod(corev1.PodRunning)
+				p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{{
+					Name: "app", Ready: true, RestartCount: 9,
+					State:                corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+					LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 1}},
+				}}
+				return Input{Pod: p, Now: now}
+			},
+			wantTitle:   "Healthy",
+			wantSummary: "looks healthy",
+			wantHealthy: true,
+		},
+		{
+			name: "stale probe event on healthy pod",
+			build: func() Input {
+				p := pod(corev1.PodRunning)
+				p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{{
+					Name: "app", Ready: true,
+					State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+				}}
+				ev := event("Unhealthy", "Readiness probe failed: statuscode: 503")
+				ev.LastTimestamp = metav1.NewTime(now.Add(-50 * time.Minute))
+				return Input{Pod: p, Events: []corev1.Event{ev}, Now: now}
+			},
+			wantTitle:   "Healthy",
+			wantSummary: "looks healthy",
+			wantHealthy: true,
+		},
+		{
+			name: "terminating within grace",
+			build: func() Input {
+				p := pod(corev1.PodRunning)
+				dt := metav1.NewTime(now.Add(-10 * time.Second))
+				grace := int64(30)
+				p.DeletionTimestamp = &dt
+				p.DeletionGracePeriodSeconds = &grace
+				return Input{Pod: p, Now: now}
+			},
+			wantTitle:   "Terminating",
+			wantSummary: "inside its 30s grace period",
+		},
+		{
+			name: "stuck terminating with finalizer",
+			build: func() Input {
+				p := pod(corev1.PodRunning)
+				dt := metav1.NewTime(now.Add(-20 * time.Minute))
+				grace := int64(30)
+				p.DeletionTimestamp = &dt
+				p.DeletionGracePeriodSeconds = &grace
+				p.Finalizers = []string{"example.com/cleanup"}
+				return Input{Pod: p, Now: now}
+			},
+			wantTitle:   "Stuck Terminating",
+			wantSummary: "finalizer is almost certainly holding it",
+		},
+		{
+			name: "pending assigned failedmount",
+			build: func() Input {
+				p := pod(corev1.PodPending)
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{waiting("app", "ContainerCreating", "")}
+				return Input{Pod: p, Events: []corev1.Event{
+					event("FailedMount", `MountVolume.SetUp failed for volume "tls" : secret "tls-cert" not found`),
+				}, Now: now}
+			},
+			wantTitle:   "Pending — FailedMount",
+			wantSummary: "cannot mount a volume",
+		},
+		{
+			name: "pending assigned containercreating",
+			build: func() Input {
+				p := pod(corev1.PodPending)
+				p.CreationTimestamp = metav1.NewTime(now.Add(-12 * time.Minute))
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{waiting("app", "ContainerCreating", "")}
+				return Input{Pod: p, Now: now}
+			},
+			wantTitle:   "Pending — containers not started",
+			wantSummary: "ContainerCreating",
+		},
+		{
+			name: "init running long, waiting init behind not blamed",
+			build: func() Input {
+				p := pod(corev1.PodPending)
+				p.Spec.InitContainers = []corev1.Container{{Name: "migrate"}, {Name: "seed"}}
+				p.Status.InitContainerStatuses = []corev1.ContainerStatus{
+					{Name: "migrate", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(now.Add(-40 * time.Minute))}}},
+					waiting("seed", "PodInitializing", ""),
+				}
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{waiting("app", "PodInitializing", "")}
+				return Input{Pod: p, Now: now}
+			},
+			wantTitle:   "Init container migrate is still running",
+			wantSummary: "running for 40m",
+		},
+		{
+			name: "sidecar crashlooping",
+			build: func() Input {
+				p := pod(corev1.PodRunning)
+				always := corev1.ContainerRestartPolicyAlways
+				p.Spec.InitContainers = []corev1.Container{{Name: "proxy", RestartPolicy: &always}}
+				p.Status.InitContainerStatuses = []corev1.ContainerStatus{terminated("proxy", "Error", 1, 6)}
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{{
+					Name: "app", Ready: true,
+					State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+				}}
+				return Input{Pod: p, Now: now}
+			},
+			wantTitle:   "Sidecar proxy is not healthy",
+			wantSummary: "app containers have started",
+		},
+		{
+			name: "failed job pod",
+			build: func() Input {
+				p := pod(corev1.PodFailed)
+				p.Spec.RestartPolicy = corev1.RestartPolicyNever
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{{
+					Name:  "app",
+					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 1}},
+				}}
+				return Input{Pod: p, Now: now}
+			},
+			wantTitle:   "Failed — exited with an error",
+			wantSummary: "generic failure",
+		},
+		{
+			name: "deadline exceeded",
+			build: func() Input {
+				p := pod(corev1.PodFailed)
+				p.Spec.RestartPolicy = corev1.RestartPolicyNever
+				p.Status.Reason = "DeadlineExceeded"
+				return Input{Pod: p, Now: now}
+			},
+			wantTitle:   "Failed",
+			wantSummary: "active deadline",
+		},
+		{
+			name: "unsorted scheduling events newest wins",
+			build: func() Input {
+				p := pod(corev1.PodPending)
+				p.Spec.NodeName = ""
+				newer := event("FailedScheduling", "0/3 nodes are available: 3 node(s) had untolerated taint {dedicated: gpu}.")
+				newer.LastTimestamp = metav1.NewTime(now.Add(-time.Minute))
+				older := event("FailedScheduling", "0/3 nodes are available: 3 Insufficient memory.")
+				older.LastTimestamp = metav1.NewTime(now.Add(-30 * time.Minute))
+				return Input{Pod: p, Events: []corev1.Event{newer, older}, Now: now}
+			},
+			wantTitle:   "Pending",
+			wantSummary: "taint",
+		},
+		{
+			name: "readiness gate holds ready containers",
+			build: func() Input {
+				p := pod(corev1.PodRunning)
+				p.Spec.ReadinessGates = []corev1.PodReadinessGate{{ConditionType: "example.com/lb-ready"}}
+				p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse, Reason: "ReadinessGatesNotReady"}}
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{{
+					Name: "app", Ready: true,
+					State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+				}}
+				return Input{Pod: p, Now: now}
+			},
+			wantTitle:   "readiness gate",
+			wantSummary: "external controller",
+		},
+		{
+			name: "image pull auth beats not found wording",
+			build: func() Input {
+				p := pod(corev1.PodPending)
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{
+					waiting("app", "ImagePullBackOff", "pull access denied for registry.example.com/checkout, repository not found or may require authorization"),
+				}
+				return Input{Pod: p, Now: now}
+			},
+			wantTitle:   "Cannot pull the image",
+			wantSummary: "private image",
+		},
 	}
 
 	d := New()
@@ -278,6 +474,9 @@ func TestDiagnose(t *testing.T) {
 			}
 			if got.Healthy != tc.wantHealthy {
 				t.Errorf("healthy = %v, want %v", got.Healthy, tc.wantHealthy)
+			}
+			if got.Code == "" {
+				t.Errorf("diagnosis has no stable code")
 			}
 			if len(got.Evidence) == 0 {
 				t.Errorf("expected evidence, got none")

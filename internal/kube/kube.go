@@ -61,17 +61,24 @@ func New(opts Options) (*Client, error) {
 }
 
 // Pod fetches the pod and its events. Events are best-effort: a pod we
-// can read but whose events we cannot (RBAC) still gets a diagnosis.
-func (c *Client) Pod(ctx context.Context, name string) (*corev1.Pod, []corev1.Event, error) {
-	pod, err := c.API.CoreV1().Pods(c.Namespace).Get(ctx, name, metav1.GetOptions{})
+// can read but whose events we cannot (RBAC) still gets a diagnosis,
+// with a warning so the reader knows evidence is missing. The event
+// selector includes the pod UID so a recreated pod does not inherit
+// the previous incarnation's events.
+func (c *Client) Pod(ctx context.Context, name string) (pod *corev1.Pod, events []corev1.Event, warning string, err error) {
+	pod, err = c.API.CoreV1().Pods(c.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
-	events, err := c.API.CoreV1().Events(c.Namespace).List(ctx, metav1.ListOptions{
-		FieldSelector: "involvedObject.name=" + name + ",involvedObject.kind=Pod",
+	selector := "involvedObject.name=" + name + ",involvedObject.kind=Pod"
+	if pod.UID != "" {
+		selector += ",involvedObject.uid=" + string(pod.UID)
+	}
+	list, err := c.API.CoreV1().Events(c.Namespace).List(ctx, metav1.ListOptions{
+		FieldSelector: selector,
 	})
 	if err != nil {
-		return pod, nil, nil
+		return pod, nil, fmt.Sprintf("could not read events (%v); diagnosis is based on pod status alone", err), nil
 	}
-	return pod, events.Items, nil
+	return pod, list.Items, "", nil
 }

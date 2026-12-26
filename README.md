@@ -35,13 +35,22 @@ Summary first, evidence second, next steps last. That's the whole idea.
   137 = SIGKILL, …), restart count, last termination
 - **OOMKilled** — called out separately, with the memory limit, because
   "raise the limit or fix the leak" is a different fix than a crash loop
-- **Pending** — insufficient CPU/memory, untolerated taints,
+- **Pending, unscheduled** — insufficient CPU/memory, untolerated taints,
   nodeSelector/affinity matching nothing, unbound PVC
+- **Pending, assigned** — FailedMount / FailedAttachVolume /
+  FailedCreatePodSandBox, or stuck in ContainerCreating
 - **CreateContainerConfigError** — missing ConfigMap/Secret/key
-- **Init container stuck or failing**
+- **Init container stuck, failing, or running long** — and native
+  sidecars (`restartPolicy: Always`) called out as sidecars
 - **Probe failures** — liveness vs readiness, and what each one costs you
-- **Evicted / NodeLost / Completed / Running-but-not-ready**
-- **Healthy** — says so plainly, with age and restart count
+- **Terminating / stuck Terminating** — grace period vs a finalizer
+  holding the pod
+- **Failed** — a Job pod that exited non-zero, or DeadlineExceeded
+- **Evicted / NodeLost / Completed / Running-but-not-ready** —
+  including readiness gates holding otherwise-ready containers
+- **Healthy** — says so plainly, with how long it has been ready and
+  its restart count. History does not override current state: a pod
+  that OOM'd last week and recovered reads as healthy, not OOMKilled.
 
 ## Install
 
@@ -65,12 +74,17 @@ kubectl why pod <name> [-n namespace] [--context ctx] [--kubeconfig path] [-o te
 ```
 
 - `-n, --namespace` — default is your kubeconfig context's namespace
-- `-o json` — machine-readable, for scripts and dashboards
+- `-o json` — machine-readable, for scripts and dashboards. Each
+  diagnosis carries a stable `code` (e.g. `oom_killed`, `crash_loop`,
+  `pending_assigned`) and, where relevant, the `container` it blames —
+  parse those, not the human title.
 - Exit code `0` whenever a diagnosis is produced, even for an unhealthy
   pod. `1` only on error: pod not found, no cluster access, bad flags.
 
-It only reads: one Pod GET and one Events LIST. If your RBAC can't read
-events, it still diagnoses from the pod alone.
+It only reads: one Pod GET and one Events LIST (selected by pod UID, so
+a recreated pod doesn't inherit the old one's events). If your RBAC
+can't read events, it still diagnoses from the pod alone and says so —
+a warning on stderr, or a `warning` field in JSON.
 
 ## How it decides
 

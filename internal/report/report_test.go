@@ -12,7 +12,9 @@ import (
 func sample() Result {
 	return Result{
 		Pod: "checkout-abc", Namespace: "prod", Phase: "Running",
+		Warning: "could not read events",
 		Diagnosis: diagnose.Diagnosis{
+			Code: "crash_loop", Container: "app",
 			Title: "CrashLoopBackOff — the app keeps exiting", Summary: "It exits.",
 			Confidence: diagnose.High,
 			Evidence:   []string{"restarts: 7"},
@@ -43,7 +45,7 @@ func TestJSON(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.Diagnosis.Title == "" || decoded.Pod != "checkout-abc" {
+	if decoded.Diagnosis.Title == "" || decoded.Pod != "checkout-abc" || decoded.Diagnosis.Code != "crash_loop" || decoded.Warning == "" {
 		t.Errorf("decoded = %+v", decoded)
 	}
 }
