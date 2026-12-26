@@ -15,6 +15,9 @@ func TestSplitArgs(t *testing.T) {
 		{[]string{"-n", "prod", "pod", "x"}, []string{"pod", "x"}, []string{"-n", "prod"}},
 		{[]string{"pod", "x", "--namespace=prod", "-o", "json"}, []string{"pod", "x"}, []string{"--namespace=prod", "-o", "json"}},
 		{[]string{"x"}, []string{"x"}, nil},
+		{[]string{"pod", "x", "-nprod", "-ojson"}, []string{"pod", "x"}, []string{"-n", "prod", "-o", "json"}},
+		{[]string{"pod", "--", "-weird-name"}, []string{"pod", "-weird-name"}, nil},
+		{[]string{"--", "pod", "x"}, []string{"pod", "x"}, nil},
 	}
 	for _, tc := range tests {
 		pos, flags := splitArgs(tc.args)
@@ -35,5 +38,16 @@ func TestPodName(t *testing.T) {
 	}
 	if _, err := podName(nil); err == nil {
 		t.Error("expected error for no args")
+	}
+	if _, err := podName([]string{"pod"}); err == nil {
+		t.Error("expected error for bare pod with no name")
+	}
+}
+
+func TestRunHelpExitsZero(t *testing.T) {
+	for _, args := range [][]string{{"-h"}, {"--help"}, {"pod", "x", "-h"}} {
+		if code := run(args); code != 0 {
+			t.Errorf("run(%v) = %d, want 0", args, code)
+		}
 	}
 }

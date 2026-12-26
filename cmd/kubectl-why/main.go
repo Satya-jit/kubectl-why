@@ -41,6 +41,16 @@ pod. It is 1 only on error (pod not found, no cluster access, bad flags).
 func main() { os.Exit(run(os.Args[1:])) }
 
 func run(args []string) int {
+	// Help is a success, on stdout, wherever it appears before "--".
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if a == "-h" || a == "--help" || a == "-help" {
+			fmt.Fprint(os.Stdout, usage)
+			return 0
+		}
+	}
 	// Accept "pod <name>" as kubectl passes it, and bare "<name>".
 	// Flags may come before or after the name, so pull positionals out
 	// first with a tolerant scan, then let flag parse the rest.
@@ -65,6 +75,7 @@ func run(args []string) int {
 		fmt.Println("kubectl-why", version)
 		return 0
 	}
+	output = strings.ToLower(output)
 	if output != "text" && output != "json" {
 		fmt.Fprintf(os.Stderr, "unknown output format %q (want text or json)\n", output)
 		return 1
@@ -90,7 +101,7 @@ func run(args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	pod, events, err := client.Pod(ctx, name)
+	pod, events, warning, err := client.Pod(ctx, name)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			fmt.Fprintf(os.Stderr, "pod %q not found in namespace %q\n", name, client.Namespace)
@@ -110,6 +121,10 @@ func run(args []string) int {
 		Namespace: pod.Namespace,
 		Phase:     string(pod.Status.Phase),
 		Diagnosis: diag,
+		Warning:   warning,
+	}
+	if warning != "" && output != "json" {
+		fmt.Fprintln(os.Stderr, "warning:", warning)
 	}
 	if output == "json" {
 		err = report.JSON(os.Stdout, result)
@@ -127,6 +142,10 @@ func run(args []string) int {
 func podName(positionals []string) (string, error) {
 	switch len(positionals) {
 	case 1:
+		// Bare "pod" is a missing name, not a pod called "pod".
+		if positionals[0] == "pod" || positionals[0] == "pods" || positionals[0] == "po" {
+			return "", fmt.Errorf("expected a pod name after %q", positionals[0])
+		}
 		return positionals[0], nil
 	case 2:
 		switch positionals[0] {
@@ -151,8 +170,19 @@ var valueFlags = map[string]bool{
 func splitArgs(args []string) (positionals, flags []string) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			// Everything after "--" is positional, even if it
+			// looks like a flag.
+			positionals = append(positionals, args[i+1:]...)
+			break
+		}
 		if !strings.HasPrefix(a, "-") || a == "-" {
 			positionals = append(positionals, a)
+			continue
+		}
+		// Joined short flags kubectl users type: -nprod, -ojson.
+		if len(a) > 2 && a[1] != '-' && valueFlags[a[:2]] && !strings.Contains(a, "=") {
+			flags = append(flags, a[:2], a[2:])
 			continue
 		}
 		flags = append(flags, a)

@@ -16,6 +16,10 @@ type Result struct {
 	Namespace string             `json:"namespace"`
 	Phase     string             `json:"phase"`
 	Diagnosis diagnose.Diagnosis `json:"diagnosis"`
+	// Warning is set when part of the evidence could not be read
+	// (e.g. events denied by RBAC). Text mode prints it to stderr;
+	// JSON consumers get it here.
+	Warning string `json:"warning,omitempty"`
 }
 
 // Text writes the human form: summary first, evidence, then next steps.
